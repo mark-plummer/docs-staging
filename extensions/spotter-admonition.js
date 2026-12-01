@@ -34,10 +34,30 @@ const SHORTHAND = /^SPOTTER:\s+(.*)$/
 // delimiters whose contents must be left alone (listing, literal, passthrough, comment)
 const VERBATIM_FENCE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,})\s*$/
 
+// How many lines to hand back to the reader per call. Asciidoctor.js spreads the array into a single function call,
+// so one call with a very large page ("Maximum call stack size exceeded") overflows the stack; small chunks do not.
+const RESTORE_CHUNK = 5000
+
+// Puts lines back at the front of the reader. Chunks are restored last-to-first so the final order is unchanged.
+// Newer Asciidoctor.js exposes unshiftLines; 2.x only exposes the underlying Opal method; pushInclude (which does
+// not spread the array) is the last resort.
+function restoreLines (reader, lines) {
+  const unshift = typeof reader.unshiftLines === 'function'
+    ? (chunk) => reader.unshiftLines(chunk)
+    : typeof reader.$unshift_lines === 'function' ? (chunk) => reader.$unshift_lines(chunk) : null
+  if (unshift === null) return reader.pushInclude(lines, '<stdin>', '<stdin>', 1, {})
+  for (let end = lines.length; end > 0; end -= RESTORE_CHUNK) {
+    unshift(lines.slice(Math.max(0, end - RESTORE_CHUNK), end))
+  }
+}
+
 module.exports.register = function register (registry) {
   // Rewrites "SPOTTER: text" paragraphs to "[SPOTTER]" paragraphs before parsing.
   registry.preprocessor(function () {
     this.process((doc, reader) => {
+      // Peek first (getLines does not consume): nearly every page has no SPOTTER shorthand, and those pages are
+      // left completely untouched rather than being read out and put back.
+      if (!reader.getLines().some((line) => SHORTHAND.test(line))) return reader
       const lines = reader.readLines()
       const out = []
       let fence = null
@@ -68,11 +88,7 @@ module.exports.register = function register (registry) {
         }
         atParagraphStart = false
       }
-      // put the (possibly rewritten) lines back at the front of the reader. Newer Asciidoctor.js exposes
-      // unshiftLines; 2.x only exposes the underlying Opal method; pushInclude is the last resort.
-      if (typeof reader.unshiftLines === 'function') reader.unshiftLines(out)
-      else if (typeof reader.$unshift_lines === 'function') reader.$unshift_lines(out)
-      else reader.pushInclude(out, '<stdin>', '<stdin>', 1, {})
+      restoreLines(reader, out)
       return reader
     })
   })
