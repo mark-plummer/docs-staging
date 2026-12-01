@@ -35,6 +35,7 @@ asciidoc:
     preview-docs: ''
   extensions:
   - '@asciidoctor/tabs'
+  - ./extensions/spotter-admonition.js
 output:
   clean: true
   dir: build/
